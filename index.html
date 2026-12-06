@@ -1,0 +1,331 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>filebox_kpi</title>
+<style>
+  :root{
+    --bg:#0d1117; --card:#161b22; --border:#30363d;
+    --text:#e6edf3; --muted:#8b949e; --accent:#2f81f7; --danger:#f85149; --ok:#3fb950;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans Bengali",sans-serif;
+       background:var(--bg);color:var(--text);min-height:100vh}
+  header{display:flex;justify-content:space-between;align-items:center;
+         padding:14px 20px;border-bottom:1px solid var(--border);background:var(--card)}
+  .logo{font-size:20px;font-weight:700}
+  .logo span{color:var(--accent)}
+  .right{display:flex;gap:10px;align-items:center}
+  button{cursor:pointer;border:none;border-radius:8px;padding:9px 16px;font-size:14px;
+         background:var(--accent);color:#fff;transition:.2s}
+  button:hover{opacity:.85}
+  button.ghost{background:transparent;border:1px solid var(--border);color:var(--text)}
+  button.danger{background:var(--danger)}
+  button.small{padding:6px 12px;font-size:13px}
+  main{max-width:760px;margin:30px auto;padding:0 16px}
+  .card{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:22px;margin-bottom:20px}
+  h2{margin-bottom:14px;font-size:18px}
+  input[type=email],input[type=password]{width:100%;padding:11px 12px;margin-bottom:12px;
+       background:var(--bg);border:1px solid var(--border);border-radius:8px;color:var(--text);font-size:15px}
+  input:focus{outline:2px solid var(--accent);border-color:transparent}
+  .tabs{display:flex;gap:8px;margin-bottom:16px}
+  .tabs button{flex:1;background:transparent;border:1px solid var(--border);color:var(--muted)}
+  .tabs button.active{background:var(--accent);color:#fff;border-color:var(--accent)}
+  .full{width:100%}
+  .msg{margin-top:12px;font-size:14px;min-height:20px}
+  .msg.err{color:var(--danger)} .msg.ok{color:var(--ok)}
+  .banner{background:#3d1214;border:1px solid var(--danger);color:#ffb4ae;
+          padding:12px 16px;margin:16px auto 0;max-width:728px;border-radius:8px;font-size:14px}
+  .drop{border:2px dashed var(--border);border-radius:12px;padding:30px;text-align:center;
+        color:var(--muted);cursor:pointer;transition:.2s}
+  .drop:hover,.drop.over{border-color:var(--accent);color:var(--text)}
+  .file{display:flex;justify-content:space-between;align-items:center;gap:10px;
+        padding:12px 0;border-bottom:1px solid var(--border)}
+  .file:last-child{border-bottom:none}
+  .info{min-width:0;flex:1}
+  .name{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:15px}
+  .meta{color:var(--muted);font-size:12px;margin-top:3px}
+  .actions{display:flex;gap:6px}
+  .empty{color:var(--muted);text-align:center;padding:20px}
+  .email{color:var(--muted);font-size:13px}
+  .hidden{display:none}
+  @media(max-width:520px){.email{display:none}}
+</style>
+</head>
+<body>
+
+<header>
+  <div class="logo">📦 filebox<span>_kpi</span></div>
+  <div class="right">
+    <span class="email" id="userEmail"></span>
+    <button class="ghost small" id="langBtn" type="button">EN</button>
+    <button class="ghost small hidden" id="logoutBtn" type="button" data-i18n="logout">লগআউট</button>
+  </div>
+</header>
+
+<div id="banner" class="banner hidden"></div>
+
+<main>
+  <section id="authView" class="card">
+    <div class="tabs">
+      <button id="tabLogin" type="button" class="active" data-i18n="login">লগইন</button>
+      <button id="tabSignup" type="button" data-i18n="signup">সাইন আপ</button>
+    </div>
+    <input type="email" id="email" data-i18n-ph="email" placeholder="ইমেইল" autocomplete="email">
+    <input type="password" id="password" data-i18n-ph="password" placeholder="পাসওয়ার্ড" autocomplete="current-password">
+    <button class="full" id="authBtn" type="button">লগইন</button>
+    <div class="msg" id="authMsg"></div>
+  </section>
+
+  <section id="appView" class="hidden">
+    <div class="card">
+      <h2 data-i18n="uploadTitle">ফাইল আপলোড</h2>
+      <div class="drop" id="drop" data-i18n="dropText">এখানে ক্লিক করুন বা ফাইল ড্রপ করুন (সর্বোচ্চ ৫০MB)</div>
+      <input type="file" id="fileInput" multiple class="hidden">
+      <div class="msg" id="upMsg"></div>
+    </div>
+    <div class="card">
+      <h2 data-i18n="myFiles">আমার ফাইলসমূহ</h2>
+      <div id="list"></div>
+    </div>
+  </section>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script>
+/* ====== আপনার তথ্য (আগে থেকেই বসানো আছে) ====== */
+const SUPABASE_URL = "https://yvtniwemycfuygpwnawu.supabase.co";
+const SUPABASE_KEY = "sb_publishable_Y7sXrHAM24SLp-0K6Iajtg_W9GHzLNS";
+/* ============================================== */
+
+const BUCKET = "files";
+const MAX_SIZE = 50 * 1024 * 1024;
+const $ = id => document.getElementById(id);
+
+let sb = null;
+let mode = "login";
+let currentUser = null;
+let bannerKey = null;
+let lang = localStorage.getItem("lang") || "bn";
+
+/* ---------- ভাষা ---------- */
+const T = {
+  bn:{
+    login:"লগইন", signup:"সাইন আপ", logout:"লগআউট",
+    email:"ইমেইল", password:"পাসওয়ার্ড (কমপক্ষে ৬ অক্ষর)",
+    uploadTitle:"ফাইল আপলোড", dropText:"এখানে ক্লিক করুন বা ফাইল ড্রপ করুন (সর্বোচ্চ ৫০MB)",
+    myFiles:"আমার ফাইলসমূহ", empty:"এখনো কোনো ফাইল নেই",
+    download:"ডাউনলোড", del:"ডিলিট",
+    fillAll:"ইমেইল ও পাসওয়ার্ড দিন", wait:"অপেক্ষা করুন...",
+    signupOk:"অ্যাকাউন্ট তৈরি হয়েছে! এখন লগইন করুন।",
+    uploading:"আপলোড হচ্ছে: ", uploaded:"আপলোড সম্পন্ন ✅", tooBig:"ফাইল ৫০MB এর বেশি: ",
+    confirmDel:"সত্যিই ডিলিট করবেন?", loadErr:"তালিকা লোড করা যায়নি", langBtn:"EN",
+    noLib:"⚠️ Supabase লাইব্রেরি লোড হয়নি। ইন্টারনেট চেক করে পেজ রিফ্রেশ করুন।",
+    noConfig:"⚠️ কোডে SUPABASE_URL ও SUPABASE_KEY এখনো বসানো হয়নি বা ভুল আছে।",
+    badLogin:"ইমেইল বা পাসওয়ার্ড ভুল। অ্যাকাউন্ট না থাকলে আগে 'সাইন আপ' করুন।",
+    notConfirmed:"ইমেইল ভেরিফাই করা হয়নি। Supabase-এ Confirm email অপশন OFF করুন।",
+    exists:"এই ইমেইলে আগেই অ্যাকাউন্ট আছে, লগইন করুন।",
+    rate:"অনেকবার চেষ্টা হয়েছে, কিছুক্ষণ পর আবার চেষ্টা করুন।",
+    netErr:"নেটওয়ার্ক সমস্যা, আবার চেষ্টা করুন।"
+  },
+  en:{
+    login:"Login", signup:"Sign Up", logout:"Logout",
+    email:"Email", password:"Password (min 6 characters)",
+    uploadTitle:"Upload Files", dropText:"Click here or drop files (max 50MB)",
+    myFiles:"My Files", empty:"No files yet",
+    download:"Download", del:"Delete",
+    fillAll:"Enter email and password", wait:"Please wait...",
+    signupOk:"Account created! Now please login.",
+    uploading:"Uploading: ", uploaded:"Upload complete ✅", tooBig:"File exceeds 50MB: ",
+    confirmDel:"Delete this file permanently?", loadErr:"Could not load files", langBtn:"বাং",
+    noLib:"⚠️ Supabase library failed to load. Check internet and refresh.",
+    noConfig:"⚠️ SUPABASE_URL and SUPABASE_KEY are not set (or invalid) in the code.",
+    badLogin:"Wrong email or password. If you have no account, use 'Sign Up' first.",
+    notConfirmed:"Email not verified. Turn OFF 'Confirm email' in Supabase.",
+    exists:"An account with this email already exists. Please login.",
+    rate:"Too many attempts. Please try again later.",
+    netErr:"Network problem, please try again."
+  }
+};
+const t = k => T[lang][k];
+
+function friendlyErr(e){
+  const m = (e && e.message) ? e.message : String(e);
+  if (/invalid login credentials/i.test(m)) return t("badLogin");
+  if (/not confirmed/i.test(m)) return t("notConfirmed");
+  if (/already registered|already been registered/i.test(m)) return t("exists");
+  if (/rate limit/i.test(m)) return t("rate");
+  if (/failed to fetch|network/i.test(m)) return t("netErr");
+  return m;
+}
+
+function showBanner(key){
+  bannerKey = key;
+  $("banner").textContent = t(key);
+  $("banner").classList.remove("hidden");
+}
+
+function applyLang(){
+  document.documentElement.lang = lang;
+  document.querySelectorAll("[data-i18n]").forEach(el => el.textContent = t(el.dataset.i18n));
+  document.querySelectorAll("[data-i18n-ph]").forEach(el => el.placeholder = t(el.dataset.i18nPh));
+  $("langBtn").textContent = t("langBtn");
+  $("authBtn").textContent = t(mode);
+  if (bannerKey) $("banner").textContent = t(bannerKey);
+  if (currentUser && sb) loadFiles();
+}
+
+$("langBtn").onclick = () => {
+  lang = (lang === "bn") ? "en" : "bn";
+  localStorage.setItem("lang", lang);
+  applyLang();
+};
+applyLang();
+
+/* ---------- Supabase চালু ---------- */
+(function initSupabase(){
+  if (typeof supabase === "undefined") return showBanner("noLib");
+  const url = SUPABASE_URL.trim(), key = SUPABASE_KEY.trim();
+  if (!/^https:\/\/.+\.supabase\.co/.test(url) || key.startsWith("PASTE") || key.length < 20)
+    return showBanner("noConfig");
+  try { sb = supabase.createClient(url, key); }
+  catch(e){ return showBanner("noConfig"); }
+
+  sb.auth.onAuthStateChange((_e, session) => render(session ? session.user : null));
+  sb.auth.getSession().then(({ data }) => render(data.session ? data.session.user : null));
+})();
+
+/* ---------- লগইন / সাইন আপ ---------- */
+function setMsg(el, text, type){ el.textContent = text; el.className = "msg " + (type || ""); }
+
+function setMode(m){
+  mode = m;
+  $("tabLogin").classList.toggle("active", m === "login");
+  $("tabSignup").classList.toggle("active", m === "signup");
+  $("authBtn").textContent = t(m);
+  $("password").autocomplete = (m === "login") ? "current-password" : "new-password";
+  setMsg($("authMsg"), "");
+}
+$("tabLogin").onclick = () => setMode("login");
+$("tabSignup").onclick = () => setMode("signup");
+
+async function doAuth(){
+  if (!sb) return setMsg($("authMsg"), t(bannerKey || "noConfig"), "err");
+  const email = $("email").value.trim();
+  const password = $("password").value;
+  if (!email || !password) return setMsg($("authMsg"), t("fillAll"), "err");
+  setMsg($("authMsg"), t("wait"));
+
+  try {
+    let res;
+    if (mode === "login") res = await sb.auth.signInWithPassword({ email, password });
+    else res = await sb.auth.signUp({ email, password });
+
+    if (res.error) return setMsg($("authMsg"), friendlyErr(res.error), "err");
+    if (mode === "signup" && !res.data.session){
+      setMode("login");
+      return setMsg($("authMsg"), t("signupOk"), "ok");
+    }
+    setMsg($("authMsg"), "");
+  } catch(e){
+    setMsg($("authMsg"), friendlyErr(e), "err");
+  }
+}
+$("authBtn").onclick = doAuth;
+$("password").addEventListener("keydown", e => { if (e.key === "Enter") doAuth(); });
+$("email").addEventListener("keydown", e => { if (e.key === "Enter") doAuth(); });
+$("logoutBtn").onclick = () => sb && sb.auth.signOut();
+
+/* ---------- পেজ দেখানো ---------- */
+function render(user){
+  currentUser = user;
+  $("authView").classList.toggle("hidden", !!user);
+  $("appView").classList.toggle("hidden", !user);
+  $("logoutBtn").classList.toggle("hidden", !user);
+  $("userEmail").textContent = user ? user.email : "";
+  if (user) loadFiles();
+}
+
+/* ---------- আপলোড ---------- */
+const drop = $("drop"), fileInput = $("fileInput");
+drop.onclick = () => fileInput.click();
+drop.ondragover = e => { e.preventDefault(); drop.classList.add("over"); };
+drop.ondragleave = () => drop.classList.remove("over");
+drop.ondrop = e => { e.preventDefault(); drop.classList.remove("over"); uploadFiles(e.dataTransfer.files); };
+fileInput.onchange = () => uploadFiles(fileInput.files);
+
+async function uploadFiles(files){
+  if (!sb || !currentUser) return;
+  for (const file of files){
+    if (file.size > MAX_SIZE){ setMsg($("upMsg"), t("tooBig") + file.name, "err"); continue; }
+    setMsg($("upMsg"), t("uploading") + file.name);
+    const safe = file.name.replace(/[^a-zA-Z0-9._-]/g, "_");
+    const path = `${currentUser.id}/${Date.now()}_${safe}`;
+    const { error } = await sb.storage.from(BUCKET).upload(path, file);
+    if (error){ setMsg($("upMsg"), error.message, "err"); return; }
+  }
+  setMsg($("upMsg"), t("uploaded"), "ok");
+  fileInput.value = "";
+  loadFiles();
+}
+
+/* ---------- ফাইল তালিকা ---------- */
+function fmtSize(b){
+  if (b < 1024) return b + " B";
+  if (b < 1048576) return (b / 1024).toFixed(1) + " KB";
+  return (b / 1048576).toFixed(1) + " MB";
+}
+
+async function loadFiles(){
+  const list = $("list");
+  const { data, error } = await sb.storage.from(BUCKET).list(currentUser.id, {
+    limit: 500, sortBy: { column: "created_at", order: "desc" }
+  });
+  list.innerHTML = "";
+  if (error){ list.innerHTML = `<div class="empty">${t("loadErr")}</div>`; return; }
+
+  const files = data.filter(f => f.name !== ".emptyFolderPlaceholder");
+  if (!files.length){ list.innerHTML = `<div class="empty">${t("empty")}</div>`; return; }
+
+  files.forEach(f => {
+    const displayName = f.name.replace(/^\d+_/, "");
+    const path = `${currentUser.id}/${f.name}`;
+    const size = f.metadata ? fmtSize(f.metadata.size) : "";
+    const date = f.created_at ? new Date(f.created_at).toLocaleString(lang === "bn" ? "bn-BD" : "en-GB") : "";
+
+    const row = document.createElement("div"); row.className = "file";
+    const info = document.createElement("div"); info.className = "info";
+    const name = document.createElement("div"); name.className = "name"; name.textContent = "📄 " + displayName;
+    const meta = document.createElement("div"); meta.className = "meta"; meta.textContent = `${size} • ${date}`;
+    info.append(name, meta);
+
+    const actions = document.createElement("div"); actions.className = "actions";
+    const dl = document.createElement("button"); dl.className = "small"; dl.textContent = "⬇ " + t("download");
+    dl.onclick = () => downloadFile(path, displayName);
+    const rm = document.createElement("button"); rm.className = "small danger"; rm.textContent = "🗑 " + t("del");
+    rm.onclick = () => deleteFile(path);
+    actions.append(dl, rm);
+
+    row.append(info, actions);
+    list.append(row);
+  });
+}
+
+async function downloadFile(path, name){
+  const { data, error } = await sb.storage.from(BUCKET).createSignedUrl(path, 60, { download: name });
+  if (error) return alert(error.message);
+  const a = document.createElement("a");
+  a.href = data.signedUrl; a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+}
+
+async function deleteFile(path){
+  if (!confirm(t("confirmDel"))) return;
+  const { error } = await sb.storage.from(BUCKET).remove([path]);
+  if (error) return alert(error.message);
+  loadFiles();
+}
+</script>
+</body>
+</html>
